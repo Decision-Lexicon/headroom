@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Headroom"
+description = "A guided self-assessment and behavioral coaching app that helps people understand how they work, spot patterns, and turn insights into practical interventions."
+version = "1.0.0"
+id = "artifacts/headroom"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 24201
+
+[services.development]
+run = "pnpm --filter @workspace/headroom run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/headroom", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/headroom/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "24201"
+BASE_PATH = "/"

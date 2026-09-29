@@ -1,1 +1,0 @@
-ALTER TABLE public.dashboard_checkins ALTER COLUMN user_id DROP NOT NULL;
