@@ -170,7 +170,7 @@ function table(name: string): any {
         ? `/api/headroom/interventions/${encodeURIComponent(String(id))}`
         : `/api/headroom/table/${name}/${encodeURIComponent(String(id))}`;
       return request(updatePath, {
-        method: "PATCH",
+        method: name === "interventions" ? "POST" : "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...(payload && typeof payload === "object" ? payload : {}),

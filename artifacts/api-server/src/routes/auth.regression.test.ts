@@ -65,10 +65,11 @@ const coachEmail = email("coach-retry");
 const coachConcurrentEmail = email("coach-concurrent");
 const coachOtherEmail = email("coach-other");
 const coachMixedEmail = email("coach-mixed");
+const actionsEmail = email("actions");
 const ip = `test-${run}`;
 const code = "482713";
 const reviewerCode = `review-${run}`;
-const createdEmails = new Set([owner, other, singleUse, loggingOut, expired, locked, rateEmail, cooldownEmail, ipEmail, googleEmail, unverifiedGoogleEmail, coachEmail, coachConcurrentEmail, coachOtherEmail, coachMixedEmail]);
+const createdEmails = new Set([owner, other, singleUse, loggingOut, expired, locked, rateEmail, cooldownEmail, ipEmail, googleEmail, unverifiedGoogleEmail, coachEmail, coachConcurrentEmail, coachOtherEmail, coachMixedEmail, actionsEmail]);
 const sessionIds = new Set<string>();
 let server: Server;
 let base: string;
@@ -603,6 +604,60 @@ describe("email code and session regressions", () => {
     expect(await db.select().from(calendarConnections).where(eq(calendarConnections.email, other))).toHaveLength(1);
     expect(await db.select().from(coachMessages).where(eq(coachMessages.email, other))).toHaveLength(1);
     expect(await db.select().from(dashboardCheckins).where(eq(dashboardCheckins.email, other))).toHaveLength(1);
+  });
+
+  it("persists Action Center resolutions through reloads and calendar re-scoring", async () => {
+    const cookie = await signIn(actionsEmail);
+    const [connection] = await db.insert(calendarConnections).values({ email: actionsEmail, provider: "ics" }).returning();
+    const start = new Date();
+    start.setUTCDate(start.getUTCDate() + 1);
+    start.setUTCHours(10, 0, 0, 0);
+    const secondStart = new Date(start.getTime() + 3600000);
+    const makeEvents = () => db.insert(calendarEvents).values([
+      { email: actionsEmail, connectionId: connection.id, source: "ics", title: "Planning meeting", startsAt: start, endsAt: secondStart },
+      { email: actionsEmail, connectionId: connection.id, source: "ics", title: "Review meeting", startsAt: secondStart, endsAt: new Date(secondStart.getTime() + 3600000) },
+    ]);
+    await makeEvents();
+
+    const sync = () => request("/headroom/functions/sync-calendar", { email: actionsEmail, timeZone: "UTC" }, cookie);
+    const load = () => request("/headroom/functions/get-coach-data", { email: actionsEmail, timeZone: "UTC" }, cookie);
+    expect((await sync()).status).toBe(200);
+    const initial = await load();
+    expect(initial.status).toBe(200);
+    expect(initial.body.interventions.length).toBeGreaterThan(0);
+    const selected = initial.body.interventions[0];
+    expect((await request(`/headroom/interventions/${selected.id}`, { status: "done" }, cookie)).status).toBe(200);
+    const savedDone = (await db.select().from(interventions).where(eq(interventions.email, actionsEmail))).find((item) => item.id === selected.id);
+    expect(savedDone?.status).toBe("done");
+    expect(savedDone?.resolvedAt).not.toBeNull();
+    expect((await load()).body.interventions.some((item: { id: string }) => item.id === selected.id)).toBe(false);
+
+    // A provider refresh may replace event database IDs even when its meetings are unchanged.
+    await db.delete(calendarEvents).where(eq(calendarEvents.email, actionsEmail));
+    await makeEvents();
+    expect((await sync()).status).toBe(200);
+    const rescored = await load();
+    expect(rescored.body.interventions.some((item: { kind: string; title: string; target_date: string; action_label: string }) =>
+      item.kind === selected.kind && item.title === selected.title &&
+      item.target_date === selected.target_date && item.action_label === selected.action_label,
+    )).toBe(false);
+
+    const targetDate = start.toISOString().slice(0, 10);
+    for (const status of ["dismissed", "snoozed"] as const) {
+      const [item] = await db.insert(interventions).values({ email: actionsEmail, kind: "pattern", title: `Test ${status}`, targetDate }).returning();
+      expect((await request(`/headroom/interventions/${item.id}`, { status }, cookie)).status).toBe(200);
+      const saved = (await db.select().from(interventions).where(eq(interventions.id, item.id)))[0];
+      expect(saved.status).toBe(status);
+      expect(saved.resolvedAt).not.toBeNull();
+      expect(status === "snoozed" ? saved.snoozedUntil : saved.snoozedUntil === null).toBeTruthy();
+      expect((await load()).body.interventions.some((action: { id: string }) => action.id === item.id)).toBe(false);
+      if (status === "snoozed") {
+        await db.update(interventions).set({ snoozedUntil: new Date(Date.now() - 1000) }).where(eq(interventions.id, item.id));
+        const afterSnooze = await load();
+        expect(afterSnooze.body.interventions.find((action: { id: string }) => action.id === item.id)?.status).toBe("open");
+      }
+    }
+    expect((await load()).body.resolvedCount).toBe(2);
   });
 
   it("gives each reviewer a separate identity and rejects reviewer attempts above the IP limit", async () => {
