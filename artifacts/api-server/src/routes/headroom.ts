@@ -15,7 +15,7 @@ import {
   signinLogs,
   subscribers,
 } from "@workspace/db";
-import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, or } from "drizzle-orm";
 import { Router, type Request, type Response } from "express";
 import OpenAI from "openai";
 import {
@@ -80,6 +80,12 @@ class HttpError extends Error {
 
 function dateKey(date: Date) {
   return date.toISOString().slice(0, 10);
+}
+
+function interventionKey(kind: string, targetDate: string | null, title: string, actionLabel: string) {
+  // Calendar sync can replace event database IDs, so use the stable suggestion
+  // details rather than targetEventId when recognizing a previously handled action.
+  return JSON.stringify([targetDate, kind, title, actionLabel]);
 }
 
 function eventPayload(event: typeof calendarEvents.$inferSelect) {
@@ -168,12 +174,29 @@ async function analyzeCalendar(
     timeZone,
   );
 
+  const now = new Date();
+  const previouslyHandled = await db.select({
+    kind: interventions.kind,
+    targetDate: interventions.targetDate,
+    title: interventions.title,
+    actionLabel: interventions.actionLabel,
+    status: interventions.status,
+    snoozedUntil: interventions.snoozedUntil,
+  }).from(interventions).where(and(eq(interventions.email, email), inArray(interventions.status, ["done", "dismissed", "snoozed"])));
+  const suppressed = new Set(previouslyHandled
+    .filter((item) => item.status !== "snoozed" || (item.snoozedUntil !== null && item.snoozedUntil > now))
+    .map((item) => interventionKey(item.kind, item.targetDate, item.title, item.actionLabel)));
+
   await db.delete(cltAnalyses).where(eq(cltAnalyses.email, email));
-  await db.delete(interventions).where(and(eq(interventions.email, email), eq(interventions.status, "open")));
+  await db.delete(interventions).where(and(eq(interventions.email, email), or(
+    eq(interventions.status, "open"),
+    and(eq(interventions.status, "snoozed"), lte(interventions.snoozedUntil, now)),
+  )));
 
   const analyses = toPersistedCalendarAnalyses(email, scoredDays);
   for (const day of scoredDays) {
     for (const intervention of day.interventions) {
+      if (suppressed.has(interventionKey(intervention.kind, day.analysisDate, intervention.title, intervention.actionLabel))) continue;
       await db.insert(interventions).values({
         email,
         userId: null,
@@ -197,7 +220,10 @@ async function getCoachData(email: string) {
   const [calendar, clt, openInterventions, messages, profile] = await Promise.all([
     loadCalendar(email),
     db.select().from(cltAnalyses).where(eq(cltAnalyses.email, email)).orderBy(cltAnalyses.analysisDate),
-    db.select().from(interventions).where(and(eq(interventions.email, email), eq(interventions.status, "open"))).orderBy(desc(interventions.createdAt)),
+    db.select().from(interventions).where(and(eq(interventions.email, email), or(
+      eq(interventions.status, "open"),
+      and(eq(interventions.status, "snoozed"), lte(interventions.snoozedUntil, new Date())),
+    ))).orderBy(desc(interventions.createdAt)),
     db.select().from(coachMessages).where(eq(coachMessages.email, email)).orderBy(coachMessages.createdAt),
     db.select({
       name: assessmentCompletions.name,
@@ -273,7 +299,7 @@ async function getCoachData(email: string) {
       action_label: item.actionLabel,
       payload: item.payload,
       expected_delta: item.expectedDelta,
-      status: item.status,
+      status: item.status === "snoozed" ? "open" : item.status,
     })),
     resolvedCount: (await db.select().from(interventions).where(and(eq(interventions.email, email), inArray(interventions.status, ["done", "dismissed"])))).length,
     messages: messages.map((message) => ({

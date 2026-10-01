@@ -316,8 +316,8 @@ export default function CalendarPage() {
                 email={email}
                 resolvedCount={resolvedCount}
                 onResolved={(id, status) => {
-                  setInterventions((list) => (status === "open" ? list : list.filter((i) => i.id !== id)));
-                  if (status === "done") setResolvedCount((c) => c + 1);
+                   setInterventions((list) => list.filter((i) => i.id !== id));
+                   if (status === "done" || status === "dismissed") setResolvedCount((c) => c + 1);
                 }}
               />
             )}

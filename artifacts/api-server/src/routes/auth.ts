@@ -55,9 +55,27 @@ function setOidcCookie(res: Response, name: string, value: string) {
 }
 
 function safeReturnTo(value: unknown) {
-  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\")
-    ? value
-    : "/";
+  if (
+    typeof value !== "string" ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    /[\u0000-\u0020\u007f\\]/u.test(value)
+  ) {
+    return "/";
+  }
+
+  // URL parsers strip controls and normalize dot segments. Validate the parsed
+  // destination, not only its prefix, before using it in either redirect flow.
+  const localOrigin = "https://return-path.invalid";
+  try {
+    const destination = new URL(value, localOrigin);
+    if (destination.origin !== localOrigin || destination.pathname.startsWith("//")) {
+      return "/";
+    }
+    return `${destination.pathname}${destination.search}${destination.hash}`;
+  } catch {
+    return "/";
+  }
 }
 
 async function upsertUser(claims: Record<string, unknown>) {

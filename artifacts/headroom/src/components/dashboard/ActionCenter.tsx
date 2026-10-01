@@ -47,7 +47,6 @@ export default function ActionCenter({
 
   const resolve = async (item: Intervention, status: "done" | "dismissed" | "snoozed") => {
     setPending(item.id);
-    onResolved(item.id, status); // optimistic
     const { error } = await headroomApi
       .from("interventions")
       .update({
@@ -59,9 +58,9 @@ export default function ActionCenter({
     setPending(null);
     if (error) {
       toast.error("Couldn't save that — try again.");
-      onResolved(item.id, "open");
       return;
     }
+    onResolved(item.id, status);
     toast.success(status === "done" ? "Marked done." : status === "snoozed" ? "Snoozed for 3 days." : "Dismissed.");
   };
 
