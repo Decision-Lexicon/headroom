@@ -331,14 +331,10 @@ const Privacy = () => {
           <section className="space-y-2">
             <h2 className="text-xl font-semibold">8. International Data Transfers</h2>
             <p className="text-sm leading-relaxed">
-              Headroom is based in the United States. Personal Data collected through the Service may be transferred
-              to, stored, or processed in the United States or other jurisdictions where our subprocessors operate.
-            </p>
-            <p className="text-sm leading-relaxed">
-              Personal Data may be processed in the United States or other jurisdictions where Headroom and its
-              service providers operate. This repository does not identify every provider's storage region or verify
-              provider-specific encryption and cross-border transfer mechanisms. Contact us for current provider
-              terms and information about applicable transfer safeguards.
+              Headroom is based in the United States. Personal Data may also be processed in other jurisdictions
+              where Headroom and its service providers operate. This repository does not identify every provider's
+              storage region or verify provider-specific encryption and cross-border transfer mechanisms. Contact us
+              for current provider terms and information about applicable transfer safeguards.
             </p>
           </section>
 
