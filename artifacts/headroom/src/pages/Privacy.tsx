@@ -12,7 +12,7 @@ const Privacy = () => {
               ← Back to Home
             </Link>
             <h1 className="text-3xl md:text-4xl font-bold">Privacy Policy</h1>
-            <p className="text-sm text-muted-foreground">Last updated: December 4, 2026</p>
+            <p className="text-sm text-muted-foreground">Last updated: December 23, 2026</p>
           </header>
 
           <section className="space-y-3 text-sm leading-relaxed">
@@ -24,9 +24,9 @@ const Privacy = () => {
               the CPRA (collectively, "CCPA").
             </p>
             <p>
-              This page is maintained by Headroom to answer common security and privacy questions. It describes our
-              data practices and the controls available to you. Our hosting and service providers process data only on
-              our behalf and under contractual data-protection terms.
+              This page describes the data practices implemented by Headroom and the controls available to you.
+              Third-party providers may process information when you use features that depend on them; their current
+              terms, settings, and safeguards also affect how that information is handled.
             </p>
           </section>
 
@@ -87,6 +87,14 @@ const Privacy = () => {
                 the archetype/score generated from them.
               </li>
               <li>
+                <strong>Calendar data</strong> — Google Calendar event fields or imported iCalendar text and parsed
+                events, plus derived cognitive-load analyses. Section 7 explains calendar access and retention.
+              </li>
+              <li>
+                <strong>Coaching conversations</strong> — messages you send and generated replies stored with your
+                account. Section 7.3 explains what is sent to the configured AI provider.
+              </li>
+              <li>
                 <strong>Authentication & technical data</strong> — sign-in events, session tokens, IP address,
                 browser/device type, and timestamps, used for security and abuse prevention.
               </li>
@@ -135,12 +143,15 @@ const Privacy = () => {
           <section className="space-y-2">
             <h2 className="text-xl font-semibold">6. Data Sharing, Processors & DPAs</h2>
             <p className="text-sm leading-relaxed">
-              Your data is never sold. We share it only with vetted service providers ("processors") acting on
-              our behalf under contractual data-protection terms. Our current subprocessors are:
+              We do not sell your data. The providers involved depend on the features you use:
             </p>
             <ul className="list-disc pl-6 text-sm space-y-1">
-              <li><strong>Replit</strong> — authentication, application hosting, and database infrastructure.</li>
-              <li><strong>Google</strong> — only if you choose "Sign in with Google" (OAuth).</li>
+              <li><strong>Replit</strong> — application hosting, database infrastructure, and the AI integration route.</li>
+              <li><strong>Google</strong> — account sign-in, and read-only Calendar access if you connect a calendar.</li>
+              <li>
+                <strong>Configured AI/model provider through Replit AI Integrations</strong> — coaching requests only;
+                the information sent is described in section 7.3.
+              </li>
               <li><strong>Stripe</strong> — payment processing for paid features.</li>
               <li><strong>Resend</strong> — transactional email delivery.</li>
             </ul>
@@ -306,7 +317,7 @@ const Privacy = () => {
                 .
               </li>
               <li>
-                Deleting your Headroom account, or emailing{" "}
+                To request account deletion, email{" "}
                 <a href="mailto:sid@headroomapp.co" className="text-primary underline underline-offset-2">
                   sid@headroomapp.co
                 </a>
@@ -324,11 +335,10 @@ const Privacy = () => {
               to, stored, or processed in the United States or other jurisdictions where our subprocessors operate.
             </p>
             <p className="text-sm leading-relaxed">
-              Where Personal Data is transferred outside the European Economic Area (EEA), the UK, or Switzerland,
-              we rely on appropriate transfer safeguards recognized under applicable data protection laws, such as
-              EU Standard Contractual Clauses, UK International Data Transfer Agreements, and adequacy decisions.
-              We supplement these contractual safeguards with technical measures such as encryption in transit and at
-              rest.
+              Personal Data may be processed in the United States or other jurisdictions where Headroom and its
+              service providers operate. This repository does not identify every provider's storage region or verify
+              provider-specific encryption and cross-border transfer mechanisms. Contact us for current provider
+              terms and information about applicable transfer safeguards.
             </p>
           </section>
 
