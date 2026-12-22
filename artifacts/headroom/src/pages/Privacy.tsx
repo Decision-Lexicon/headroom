@@ -12,7 +12,7 @@ const Privacy = () => {
               ← Back to Home
             </Link>
             <h1 className="text-3xl md:text-4xl font-bold">Privacy Policy</h1>
-            <p className="text-sm text-muted-foreground">Last updated: June 23, 2026</p>
+            <p className="text-sm text-muted-foreground">Last updated: December 4, 2026</p>
           </header>
 
           <section className="space-y-3 text-sm leading-relaxed">
@@ -202,10 +202,8 @@ const Privacy = () => {
                 your own schedule.
               </li>
               <li>
-                <strong>Aggregated / anonymized Google user data</strong> (for example, meeting counts, meeting
-                durations, and context-switch counts stripped of identifiers) is used only to compute your own
-                scores and to monitor the reliability of those calculations. We do not build cross-user profiles
-                or commercial datasets from it.
+                Calendar-derived load scores and recommendations are calculated for your account. These scores
+                are work-pattern indicators, not medical diagnoses.
               </li>
               <li>
                 We never use raw or aggregated/anonymized Google user data for advertising, ad targeting,
@@ -217,41 +215,36 @@ const Privacy = () => {
             <h3 className="text-base font-semibold pt-2">7.3 Who we share it with (Data Transfer)</h3>
             <ul className="list-disc pl-6 text-sm space-y-1">
               <li>
-                <strong>Replit</strong> (authentication, application hosting, and database infrastructure) — stores
-                your events and analyses on our behalf as a processor under contractual data-protection terms.
+                <strong>Replit</strong> provides application hosting, database infrastructure, and the configured
+                AI integration endpoint.
               </li>
               <li>
-                <strong>OpenAI, L.L.C.</strong> (OpenAI API platform, paid pay-as-you-go business tier) — when you
-                use the AI productivity coach, the minimum necessary derived schedule context (event titles, times,
-                durations, attendee counts, and computed load scores) is sent to the OpenAI API solely to generate
-                your response in real time. Under the OpenAI API data usage policy, data submitted through the API
-                is <strong>not</strong> used to train or improve OpenAI models. Headroom has not opted in to any
-                data-sharing or model-improvement program, and every request is sent with the API's
-                zero-retention flag (<code>store: false</code>) so no prompt or completion is persisted by OpenAI
-                beyond the request itself.
+                <strong>AI coaching provider:</strong> when you send a coaching message, the server sends that
+                message, up to 12 prior conversation messages, your saved assessment profile, and selected context
+                from the next 14 days to the OpenAI-compatible endpoint configured through Replit AI Integrations.
+                That calendar context can include event titles, start and end times, attendee counts, daily-load
+                records, and interventions (up to 40 upcoming events, 15 daily-load records, and 20 interventions).
+                Calendar OAuth tokens, full imported calendar text, event descriptions, and event locations are not
+                included in the coach prompt.
               </li>
             </ul>
             <p className="text-sm leading-relaxed">
-              We never transfer or sell raw or aggregated/anonymized Google user data to data brokers,
-              advertisers, information resellers, or any third party for purposes other than providing or
-              improving these user-facing features, and never for AI/ML model training by third parties.
+              The current coach request does not set an explicit <code>store: false</code> option. We therefore do
+              not promise zero-retention processing. Provider retention and model-improvement terms depend on the
+              configured Replit integration and model provider. Review those terms before sending sensitive
+              production information to the coach.
             </p>
 
             <h3 className="text-base font-semibold pt-2">7.4 AI/ML restrictions</h3>
             <p className="text-sm leading-relaxed">
-              Raw or aggregated/anonymized Google Workspace API user data is <strong>not</strong> used to develop,
-              improve, or train generalized AI or ML models, and is not transferred to any third-party service that
-              uses it for such training. AI processing is limited to generating personalized output for the
-              individual user the data belongs to, in real time, and is not retained for model development.
+              Assessment and calendar scores are produced by deterministic application rules. The AI coach generates
+              personalized text and does not calculate or change those scores. Headroom does not make a zero-retention
+              or no-model-improvement claim for requests processed by the configured AI provider; consult that
+              provider's current terms.
             </p>
             <p className="text-sm leading-relaxed">
-              Headroom uses exactly one AI provider: <strong>OpenAI</strong>, called directly at
-              <code> api.openai.com</code> on the paid API platform tier. Headroom does <strong>not</strong> route
-              Google user data through any AI aggregator, gateway, model hub, router, or multi-model broker, and
-              does not use any other AI or ML service. Headroom does not train, fine-tune, or evaluate any model of
-              its own on Google user data. The cognitive-load and burnout scores shown in the product are produced
-              by a fixed, deterministic rules engine that runs inside Headroom's own infrastructure — it contains no
-              learned parameters and nothing about it changes on the basis of your data.
+              OAuth credentials are not included in coach prompts. Event descriptions and locations are stored for
+              the calendar feature but are not included in the current coach context described above.
             </p>
 
 
@@ -272,28 +265,33 @@ const Privacy = () => {
 
             <h3 className="text-base font-semibold pt-2">7.6 How we protect it (Data Protection)</h3>
             <ul className="list-disc pl-6 text-sm space-y-1">
-              <li>All data is encrypted in transit (TLS 1.2+) and at rest (AES-256) by our infrastructure provider.</li>
               <li>
-                OAuth access and refresh tokens are stored server-side only, in restricted tables that are never
-                readable from the browser, and are accessible only to our server-side functions.
+                The application uses server-side sessions and secure, HttpOnly, SameSite=Lax cookies. Infrastructure
+                transport and storage protections depend on the hosting and database providers.
               </li>
               <li>
-                Database access is enforced with row-level security so that each user can only ever read their own
-                calendar data; privileged keys are never exposed to client code.
+                Google Calendar access and refresh tokens are stored server-side and are not returned in the
+                browser-facing calendar response.
               </li>
-              <li>Access to production systems is limited to authorized personnel, protected by MFA and audit logging.</li>
+              <li>
+                The API derives account identity from the authenticated session and scopes its data operations to
+                that account. This repository does not define PostgreSQL row-level security policies or
+                application-level encryption for individual database fields.
+              </li>
             </ul>
 
             <h3 className="text-base font-semibold pt-2">7.7 Retention & deletion of Google user data</h3>
             <ul className="list-disc pl-6 text-sm space-y-1">
               <li>
-                Calendar events are retained only for the rolling analysis window (the past 60 days through the next
-                30 days) and are overwritten on each sync; superseded events are deleted automatically.
+                Google Calendar sync requests a rolling window (the past 60 days through the next 30 days) and
+                replaces the stored Google event rows after a successful sync. Imported iCalendar files follow a
+                different path: the submitted calendar text and parsed event rows are stored, and the import code
+                does not apply the same rolling-window limit or an automatic expiry.
               </li>
 
               <li>
-                Disconnecting your calendar in the Headroom dashboard immediately deletes the stored OAuth tokens,
-                all synced calendar events, and the derived analyses for that connection.
+                Disconnecting your calendar in the Headroom dashboard deletes the stored calendar connections and
+                tokens, event rows, and derived calendar analyses for your account.
               </li>
               <li>
                 You may also revoke Headroom's access at any time at{" "}
@@ -312,8 +310,9 @@ const Privacy = () => {
                 <a href="mailto:sid@headroomapp.co" className="text-primary underline underline-offset-2">
                   sid@headroomapp.co
                 </a>
-                , erases all Google user data (profile, tokens, events, and analyses) within 30 days, including from
-                encrypted backups on their normal rotation cycle.
+                . The application does not currently expose a self-service account-deletion endpoint. Account
+                deletion requests are handled through this contact address and are subject to the retention period
+                and exceptions stated in this policy.
               </li>
             </ul>
           </section>
@@ -381,8 +380,9 @@ const Privacy = () => {
                 for cross-context behavioral advertising.
               </li>
               <li>
-                <strong>Right to limit use of sensitive Personal Information</strong> — we do not collect sensitive
-                Personal Information as defined under the CPRA.
+                Assessment responses, burnout-risk indicators, calendar details, and coaching messages can reveal
+                sensitive information about work and wellbeing. Contact us to ask how a request to limit or delete
+                this information applies to you.
               </li>
               <li>
                 <strong>Right to non-discrimination</strong> — we will not discriminate against you for exercising
@@ -409,9 +409,10 @@ const Privacy = () => {
           <section className="space-y-2">
             <h2 className="text-xl font-semibold">11. Security & Incident Response</h2>
             <p className="text-sm leading-relaxed">
-              We use industry-standard safeguards including TLS encryption in transit, encryption at rest,
-              row-level security on our database, and least-privilege access controls. No system is 100% secure,
-              but we work continuously to protect your data.
+              The application uses authenticated server-side sessions and account checks in the API. This code
+              repository does not establish database row-level security or application-level field encryption.
+              Hosting, database, and provider safeguards also depend on their current configurations and terms. No
+              system is 100% secure.
             </p>
             <p className="text-sm leading-relaxed">
               If we become aware of a breach of Personal Data that poses a risk to your rights and freedoms, we will
