@@ -116,6 +116,94 @@ async function loadCalendar(email: string) {
   };
 }
 
+async function refreshGoogleCalendarToken(
+  connection: typeof calendarConnections.$inferSelect,
+) {
+  if (!connection.googleRefreshToken) {
+    throw new HttpError(503, "Google Calendar is connected but needs authorization again.");
+  }
+  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+    throw new HttpError(503, "Google Calendar is not configured yet. Add the Google Calendar connection first.");
+  }
+  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: process.env.GOOGLE_CLIENT_ID,
+      client_secret: process.env.GOOGLE_CLIENT_SECRET,
+      refresh_token: connection.googleRefreshToken,
+      grant_type: "refresh_token",
+    }),
+  });
+  const tokens = await tokenResponse.json().catch(() => ({})) as {
+    access_token?: string;
+    expires_in?: number;
+    refresh_token?: string;
+  };
+  if (!tokenResponse.ok || !tokens.access_token) {
+    throw new HttpError(503, "Google Calendar is connected but needs authorization again.");
+  }
+  const googleAccessToken = tokens.access_token;
+  const googleRefreshToken = tokens.refresh_token || connection.googleRefreshToken;
+  const googleTokenExpiresAt = new Date(Date.now() + (tokens.expires_in ?? 3600) * 1000);
+  await db.update(calendarConnections).set({
+    googleAccessToken,
+    googleRefreshToken,
+    googleTokenExpiresAt,
+    updatedAt: new Date(),
+  }).where(eq(calendarConnections.id, connection.id));
+  return googleAccessToken;
+}
+
+async function googleCalendarAccessToken(
+  connection: typeof calendarConnections.$inferSelect,
+) {
+  const expiresAt = connection.googleTokenExpiresAt?.getTime();
+  if (
+    connection.googleAccessToken &&
+    (expiresAt === undefined || expiresAt > Date.now() + 60_000)
+  ) {
+    return connection.googleAccessToken;
+  }
+  return refreshGoogleCalendarToken(connection);
+}
+
+async function fetchGoogleCalendarEvents(
+  connection: typeof calendarConnections.$inferSelect,
+  timeMin: Date,
+  timeMax: Date,
+) {
+  const items: Array<Record<string, unknown>> = [];
+  let accessToken = await googleCalendarAccessToken(connection);
+  let pageToken: string | undefined;
+  let retriedAuth = false;
+  while (true) {
+    const url = new URL("https://www.googleapis.com/calendar/v3/calendars/primary/events");
+    url.searchParams.set("singleEvents", "true");
+    url.searchParams.set("orderBy", "startTime");
+    url.searchParams.set("timeMin", timeMin.toISOString());
+    url.searchParams.set("timeMax", timeMax.toISOString());
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (response.status === 401 && !retriedAuth) {
+      retriedAuth = true;
+      accessToken = await refreshGoogleCalendarToken(connection);
+      continue;
+    }
+    if (!response.ok) throw new HttpError(502, "Google Calendar could not be read.");
+    const payload = await response.json() as {
+      items?: Array<Record<string, unknown>>;
+      nextPageToken?: string;
+    };
+    items.push(...(payload.items ?? []));
+    pageToken = payload.nextPageToken;
+    if (!pageToken) break;
+  }
+  return items;
+}
+
 async function getCalendarAiMode(email: string): Promise<CalendarAiMode> {
   const [row] = await db
     .select({ resultData: assessmentCompletions.resultData })
@@ -187,7 +275,13 @@ async function analyzeCalendar(
     .filter((item) => item.status !== "snoozed" || (item.snoozedUntil !== null && item.snoozedUntil > now))
     .map((item) => interventionKey(item.kind, item.targetDate, item.title, item.actionLabel)));
 
-  await db.delete(cltAnalyses).where(eq(cltAnalyses.email, email));
+  const scoredDates = scoredDays.map((day) => day.analysisDate);
+  if (scoredDates.length) {
+    await db.delete(cltAnalyses).where(and(
+      eq(cltAnalyses.email, email),
+      inArray(cltAnalyses.analysisDate, scoredDates),
+    ));
+  }
   await db.delete(interventions).where(and(eq(interventions.email, email), or(
     eq(interventions.status, "open"),
     and(eq(interventions.status, "snoozed"), lte(interventions.snoozedUntil, now)),
@@ -384,6 +478,15 @@ async function fn(name: string, req: AuthedRequest, body: Record<string, unknown
       const timeZone = requestTimeZone(body.timeZone);
       const icsContent = asString(body.icsContent);
       if (!icsContent.includes("BEGIN:VCALENDAR")) throw new HttpError(400, "Invalid calendar file.");
+      const previousIcs = await db
+        .select({ id: calendarConnections.id })
+        .from(calendarConnections)
+        .where(and(eq(calendarConnections.email, email), eq(calendarConnections.provider, "ics")));
+      if (previousIcs.length) {
+        const previousIds = previousIcs.map((row) => row.id);
+        await db.delete(calendarEvents).where(inArray(calendarEvents.connectionId, previousIds));
+        await db.delete(calendarConnections).where(inArray(calendarConnections.id, previousIds));
+      }
       const [connection] = await db.insert(calendarConnections).values({
         email,
         provider: "ics",
@@ -391,7 +494,12 @@ async function fn(name: string, req: AuthedRequest, body: Record<string, unknown
         lastSyncedAt: new Date(),
         updatedAt: new Date(),
       }).returning();
-      const events = parseIcsEvents(icsContent, timeZone);
+      const seen = new Set<string>();
+      const events = parseIcsEvents(icsContent, timeZone).filter((event) => {
+        if (seen.has(event.externalId)) return false;
+        seen.add(event.externalId);
+        return true;
+      });
       if (events.length) {
         await db.insert(calendarEvents).values(events.map((event) => ({
           connectionId: connection.id,
@@ -419,17 +527,12 @@ async function fn(name: string, req: AuthedRequest, body: Record<string, unknown
         await analyzeCalendar(email, undefined, timeZone);
         return { success: true, errors: [] };
       }
-      if (!google.googleAccessToken) throw new HttpError(503, "Google Calendar is connected but needs authorization again.");
       const googleWindow = googleCalendarWindow(new Date(), timeZone);
       const timeMin = googleWindow.timeMin;
       const timeMax = googleWindow.timeMax;
-      const response = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&timeMin=${encodeURIComponent(timeMin.toISOString())}&timeMax=${encodeURIComponent(timeMax.toISOString())}`, {
-        headers: { Authorization: `Bearer ${google.googleAccessToken}` },
-      });
-      if (!response.ok) throw new HttpError(502, "Google Calendar could not be read.");
-      const payload = await response.json() as { items?: Array<Record<string, unknown>> };
+      const items = await fetchGoogleCalendarEvents(google, timeMin, timeMax);
       await db.delete(calendarEvents).where(eq(calendarEvents.connectionId, google.id));
-      const events = (payload.items ?? []).flatMap((item) => {
+      const events = items.flatMap((item) => {
         const start = json(item.start);
         const end = json(item.end);
         const startsAt = providerCalendarInstant(
@@ -486,6 +589,7 @@ async function fn(name: string, req: AuthedRequest, body: Record<string, unknown
         await db.delete(calendarConnections).where(inArray(calendarConnections.id, connections.map((row) => row.id)));
       }
       await db.delete(cltAnalyses).where(eq(cltAnalyses.email, email));
+      await db.delete(interventions).where(eq(interventions.email, email));
       return { success: true };
     }
     case "verify-corporate-domain": {
@@ -644,6 +748,7 @@ async function fn(name: string, req: AuthedRequest, body: Record<string, unknown
       return { url: stripeData.url };
     }
     case "get-checkout-session": {
+      const email = requireEmail(req, body);
       if (!process.env.STRIPE_SECRET_KEY) throw new HttpError(503, "Checkout is not configured.");
       const sessionId = asString(body.sessionId);
       const response = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
@@ -651,7 +756,11 @@ async function fn(name: string, req: AuthedRequest, body: Record<string, unknown
       });
       if (!response.ok) throw new HttpError(502, "Stripe could not retrieve that session.");
       const data = await response.json() as { customer_details?: { email?: string }; customer_email?: string };
-      return { email: data.customer_details?.email || data.customer_email || null };
+      const sessionEmail = normalizedEmail(data.customer_details?.email || data.customer_email);
+      if (sessionEmail && sessionEmail !== email) {
+        throw new HttpError(403, "The requested email does not match the signed-in account.");
+      }
+      return { email: sessionEmail || null };
     }
     case "verify-admin":
       if (!req.user?.email || !process.env.ADMIN_EMAILS?.split(",").map((email) => email.trim().toLowerCase()).includes(req.user.email.toLowerCase())) {

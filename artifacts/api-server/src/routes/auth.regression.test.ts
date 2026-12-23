@@ -176,6 +176,8 @@ async function saveCoachProfile(address: string) {
 
 beforeAll(async () => {
   process.env.HEADROOM_REVIEW_CODE = reviewerCode;
+  process.env.GOOGLE_CLIENT_ID ||= "test-google-client";
+  process.env.GOOGLE_CLIENT_SECRET ||= "test-google-secret";
   const { default: app } = await import("../app");
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -729,6 +731,96 @@ describe("email code and session regressions", () => {
       identifier: reviewerIp, action: "reviewer-session-ip",
     })));
     expect((await request("/reviewer/session", { code: reviewerCode }, undefined, reviewerIp)).status).toBe(429);
+  });
+
+  it("keeps a Headroom session after the Google provider token expires", async () => {
+    const address = email("google-session-ttl");
+    createdEmails.add(address);
+    const [user] = await db.insert(usersTable).values({
+      email: address,
+      firstName: "Google",
+      lastName: "Session",
+    }).returning();
+    const sid = await createSession({
+      user: {
+        id: user.id,
+        email: address,
+        firstName: "Google",
+        lastName: "Session",
+        profileImageUrl: null,
+      },
+      provider: "google",
+      access_token: "expired-google-access-token",
+      expires_at: Math.floor(Date.now() / 1000) - 60,
+    });
+    sessionIds.add(sid);
+    const result = await request("/auth/user", undefined, `sid=${sid}`);
+    expect(result.status).toBe(200);
+    expect(result.body.user.email).toBe(address);
+    expect(await db.select().from(sessionsTable).where(eq(sessionsTable.sid, sid))).toHaveLength(1);
+  });
+
+  it("retries page 1 of Google Calendar sync after a 401 token refresh and fetches all pages", async () => {
+    const address = email("google-cal-401");
+    createdEmails.add(address);
+    const cookie = await signIn(address);
+    await db.insert(calendarConnections).values({
+      email: address,
+      provider: "google",
+      googleAccessToken: "stale-token",
+      googleRefreshToken: "valid-refresh-token",
+      googleTokenExpiresAt: new Date(Date.now() + 3600_000),
+    });
+
+    const realFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "fresh-token", expires_in: 3600 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.startsWith("https://www.googleapis.com/calendar/v3/calendars/primary/events")) {
+        const authHeader = new Headers(init?.headers).get("Authorization");
+        if (authHeader === "Bearer stale-token") {
+          return new Response(JSON.stringify({ error: { code: 401 } }), { status: 401 });
+        }
+        const parsed = new URL(url);
+        if (!parsed.searchParams.get("pageToken")) {
+          return new Response(JSON.stringify({
+            items: [{
+              id: "evt-page-1",
+              summary: "Page 1 Standup",
+              start: { dateTime: "2026-12-23T09:00:00Z" },
+              end: { dateTime: "2026-12-23T09:30:00Z" },
+            }],
+            nextPageToken: "page-2",
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return new Response(JSON.stringify({
+          items: [{
+            id: "evt-page-2",
+            summary: "Page 2 Review",
+            start: { dateTime: "2026-12-23T11:00:00Z" },
+            end: { dateTime: "2026-12-23T11:30:00Z" },
+          }],
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return realFetch(input, init);
+    });
+
+    try {
+      const synced = await request("/headroom/functions/sync-calendar", { email: address, timeZone: "UTC" }, cookie);
+      expect(synced.status).toBe(200);
+      expect(synced.body.synced).toBe(2);
+      const stored = await db.select().from(calendarEvents).where(eq(calendarEvents.email, address));
+      expect(stored.map((row) => row.externalId).sort()).toEqual(["evt-page-1", "evt-page-2"]);
+      const [conn] = await db.select().from(calendarConnections).where(eq(calendarConnections.email, address));
+      expect(conn?.googleAccessToken).toBe("fresh-token");
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("invalidates a logged-out session and its cookie", async () => {

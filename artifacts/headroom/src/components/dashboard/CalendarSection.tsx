@@ -68,7 +68,7 @@ export default function CalendarSection({ email }: { email: string }) {
       await headroomApi.functions.invoke("analyze-clt", { body: withTimezone({ email, timeZone }) });
       await refresh();
       if (errs.length) { if (!quiet) toast.error(errs[0]); }
-      else if (!quiet) toast.success(`Calendar synced — ${data?.events ?? 0} events.`);
+      else if (!quiet) toast.success(`Calendar synced — ${data?.synced ?? data?.events ?? 0} events.`);
     } catch (err) {
       console.error(err);
       setSyncError("Sync failed. Please try disconnecting and reconnecting.");

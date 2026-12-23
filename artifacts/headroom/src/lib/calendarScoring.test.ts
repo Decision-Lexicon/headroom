@@ -392,6 +392,30 @@ describe("deterministic calendar scoring", () => {
     expect(calendarDateKey(events[2]!.startsAt, "America/New_York")).toBe("2026-09-01");
   });
 
+  it("keeps ICS events that use DURATION or an all-day start without DTEND", () => {
+    const ics = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VEVENT",
+      "UID:duration",
+      "DTSTART;TZID=America/New_York:20260901T090000",
+      "DURATION:PT45M",
+      "SUMMARY:Duration planning",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:all-day-open",
+      "DTSTART;VALUE=DATE:20260901",
+      "SUMMARY:All-day offsite",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const events = parseIcsEvents(ics, "America/New_York");
+    expect(events).toHaveLength(2);
+    expect(events[0]?.startsAt.toISOString()).toBe("2026-09-01T13:00:00.000Z");
+    expect(events[0]?.endsAt.toISOString()).toBe("2026-09-01T13:45:00.000Z");
+    expect(events[1]?.startsAt.toISOString()).toBe("2026-09-01T04:00:00.000Z");
+    expect(events[1]?.endsAt.toISOString()).toBe("2026-09-02T04:00:00.000Z");
+  });
+
   it("interprets Google-style all-day dates at local midnight in both offset directions", () => {
     const newYork = providerCalendarInstant(
       "2026-09-01",

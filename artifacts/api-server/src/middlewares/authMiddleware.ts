@@ -29,7 +29,10 @@ async function refreshIfExpired(sid: string, session: SessionData) {
   if (session.provider === "email" || session.provider === "reviewer") return session;
   const now = Math.floor(Date.now() / 1000);
   if (!session.expires_at || now <= session.expires_at) return session;
-  if (!session.refresh_token) return null;
+  // Headroom sessions live in the signed cookie / sessions table for SESSION_TTL.
+  // Google sign-in does not request offline access, so an expired provider token
+  // is not a reason to sign the user out of Headroom.
+  if (!session.refresh_token) return session;
   try {
     const config =
       session.provider === "google"
@@ -42,7 +45,7 @@ async function refreshIfExpired(sid: string, session: SessionData) {
     await updateSession(sid, session);
     return session;
   } catch {
-    return null;
+    return session;
   }
 }
 

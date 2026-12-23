@@ -141,18 +141,44 @@ export interface ImportedCalendarEvent {
 
 type IcsField = { value: string; params: Record<string, string> };
 
+function isIcsAllDayField(field: IcsField | undefined) {
+  if (!field) return false;
+  const raw = field.value.trim();
+  return field.params.VALUE?.toUpperCase() === "DATE" || /^\d{8}$/.test(raw);
+}
+
+function icsCivilDate(field: IcsField) {
+  const raw = field.value.trim();
+  return /^\d{8}$/.test(raw)
+    ? `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`
+    : raw;
+}
+
+function parseIcsDurationMs(value: string | undefined) {
+  if (!value) return null;
+  const match = value.trim().match(
+    /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i,
+  );
+  if (!match) return null;
+  const weeks = Number(match[1] ?? 0);
+  const days = Number(match[2] ?? 0);
+  const hours = Number(match[3] ?? 0);
+  const minutes = Number(match[4] ?? 0);
+  const seconds = Number(match[5] ?? 0);
+  const totalMs =
+    (((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60_000 + seconds * 1000;
+  return totalMs > 0 ? totalMs : null;
+}
+
 function parseIcsDateField(
   field: IcsField | undefined,
   defaultTimeZone: string,
 ) {
   if (!field) return new Date(Number.NaN);
   const raw = field.value.trim();
-  if (field.params.VALUE?.toUpperCase() === "DATE" || /^\d{8}$/.test(raw)) {
-    const civilDate = /^\d{8}$/.test(raw)
-      ? `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`
-      : raw;
+  if (isIcsAllDayField(field)) {
     return calendarCivilDateToInstant(
-      civilDate,
+      icsCivilDate(field),
       field.params.TZID || defaultTimeZone,
     );
   }
@@ -205,7 +231,18 @@ export function parseIcsEvents(
       attendeeIndex = 0;
     } else if (line === "END:VEVENT" && current) {
       const startsAt = parseIcsDateField(current.DTSTART, defaultTimeZone);
-      const endsAt = parseIcsDateField(current.DTEND, defaultTimeZone);
+      let endsAt = parseIcsDateField(current.DTEND, defaultTimeZone);
+      if (Number.isNaN(endsAt.getTime()) && !Number.isNaN(startsAt.getTime())) {
+        const durationMs = parseIcsDurationMs(current.DURATION?.value);
+        if (durationMs) {
+          endsAt = new Date(startsAt.getTime() + durationMs);
+        } else if (isIcsAllDayField(current.DTSTART) && current.DTSTART) {
+          endsAt = calendarCivilDateToInstant(
+            addCalendarDays(icsCivilDate(current.DTSTART), 1),
+            current.DTSTART.params.TZID || defaultTimeZone,
+          );
+        }
+      }
       if (
         !Number.isNaN(startsAt.getTime()) &&
         !Number.isNaN(endsAt.getTime()) &&
